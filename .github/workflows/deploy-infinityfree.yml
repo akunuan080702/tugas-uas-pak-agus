@@ -1,0 +1,152 @@
+name: Deploy ke InfinityFree (FTP)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.2 & Composer
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo, pdo_mysql, openssl, json, fileinfo, ctype, tokenizer, xml, zip
+          tools: composer:v2
+
+      - name: Install Laravel dependencies (production)
+        run: |
+          cd dashboard-kinerja-laravel
+          rm -f bootstrap/cache/*.php
+          composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader
+          cp .env.example .env
+          php artisan package:discover --ansi
+          rm -f .env
+
+      - name: Susun struktur folder /htdocs untuk InfinityFree
+        id: prep
+        env:
+          CFG_APP_URL: ${{ secrets.APP_URL }}
+          CFG_APP_KEY: ${{ secrets.APP_KEY }}
+          CFG_DB_HOST: ${{ secrets.DB_HOST }}
+          CFG_DB_DATABASE: ${{ secrets.DB_DATABASE }}
+          CFG_DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          CFG_DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          rm -rf deploy_out
+          mkdir -p deploy_out/laravel-core
+
+          # 1. Salin webroot publik & aset ke /htdocs
+          cp -a dashboard-kinerja/. deploy_out/
+
+          # 2. Salin inti Laravel ke /htdocs/laravel-core
+          cp -a dashboard-kinerja-laravel/. deploy_out/laravel-core/
+          rm -rf deploy_out/laravel-core/node_modules deploy_out/laravel-core/tests
+          mkdir -p deploy_out/laravel-core/storage/app/public \
+                   deploy_out/laravel-core/storage/framework/cache/data \
+                   deploy_out/laravel-core/storage/framework/sessions \
+                   deploy_out/laravel-core/storage/framework/views \
+                   deploy_out/laravel-core/storage/logs
+
+          # 3. Sesuaikan $laravelRoot di index.php ke ./laravel-core
+          php -r '
+            $idx = file_get_contents("deploy_out/index.php");
+            $idx = str_replace("dirname(__DIR__) . '\''/dashboard-kinerja-laravel'\''", "__DIR__ . '\''/laravel-core'\''", $idx);
+            file_put_contents("deploy_out/index.php", $idx);
+          '
+
+          # 4. Sesuaikan .htaccess root & lindungi folder laravel-core dari akses HTTP langsung
+          php -r '
+            $ht = file_get_contents("deploy_out/.htaccess");
+            $ht = str_replace("^(legacy-php|config|includes|database)(/|$)", "^(laravel-core|legacy-php|config|includes|database)(/|$)", $ht);
+            $ht = str_replace("/dashboard-kinerja/", "/", $ht);
+            file_put_contents("deploy_out/.htaccess", $ht);
+          '
+
+          cat <<'EOF' > deploy_out/laravel-core/.htaccess
+          <IfModule mod_authz_core.c>
+              Require all denied
+          </IfModule>
+          <IfModule !mod_authz_core.c>
+              Order allow,deny
+              Deny from all
+          </IfModule>
+          EOF
+
+          # 5. Jika secrets DB_HOST diisi, buat .env produksi otomatis; jika belum, lindungi .env manual di server
+          if [ -n "$CFG_DB_HOST" ] && [ -n "$CFG_DB_DATABASE" ] && [ -n "$CFG_DB_USERNAME" ]; then
+            APP_KEY_VAL="$CFG_APP_KEY"
+            if [ -z "$APP_KEY_VAL" ]; then
+              APP_KEY_VAL=$(php -r 'echo "base64:" . base64_encode(random_bytes(32));')
+              echo "PERHATIAN: Secret APP_KEY kosong, menggunakan key sementara. Disarankan isi secret APP_KEY di GitHub."
+            fi
+            cat <<EOF > deploy_out/laravel-core/.env
+          APP_NAME="Dashboard INFRASWIL BAPPERIDA Jombang"
+          APP_ENV=production
+          APP_KEY=$APP_KEY_VAL
+          APP_DEBUG=false
+          APP_URL=${CFG_APP_URL:-http://localhost}
+          APP_LOCALE=id
+          APP_FALLBACK_LOCALE=id
+          BCRYPT_ROUNDS=12
+          LOG_CHANNEL=stack
+          LOG_LEVEL=warning
+          DB_CONNECTION=mysql
+          DB_HOST=$CFG_DB_HOST
+          DB_PORT=3306
+          DB_DATABASE=$CFG_DB_DATABASE
+          DB_USERNAME=$CFG_DB_USERNAME
+          DB_PASSWORD=$CFG_DB_PASSWORD
+          SESSION_DRIVER=file
+          SESSION_LIFETIME=120
+          CACHE_STORE=file
+          FILESYSTEM_DISK=local
+          QUEUE_CONNECTION=sync
+          EOF
+            {
+              echo "exclude<<EOF"
+              echo "**/.git*"
+              echo "**/.git*/**"
+              echo "**/node_modules/**"
+              echo "laravel-core/storage/app/*.json"
+              echo "laravel-core/storage/logs/*.log"
+              echo "laravel-core/storage/framework/sessions/**"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "exclude<<EOF"
+              echo "**/.git*"
+              echo "**/.git*/**"
+              echo "**/node_modules/**"
+              echo "laravel-core/.env"
+              echo "laravel-core/storage/app/*.json"
+              echo "laravel-core/storage/logs/*.log"
+              echo "laravel-core/storage/framework/sessions/**"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Info jika Secrets FTP belum diisi
+        if: ${{ secrets.FTP_SERVER == '' || secrets.FTP_USERNAME == '' || secrets.FTP_PASSWORD == '' }}
+        run: |
+          echo "Build selesai, namun upload FTP dilewati karena GitHub Secrets (FTP_SERVER, FTP_USERNAME, FTP_PASSWORD) belum diisi."
+          echo "Silakan isi Secrets di Settings -> Secrets and variables -> Actions, lalu jalankan ulang workflow ini."
+
+      - name: Upload ke InfinityFree via FTP
+        if: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' && secrets.FTP_PASSWORD != '' }}
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./deploy_out/
+          server-dir: /htdocs/
+          exclude: ${{ steps.prep.outputs.exclude }}
