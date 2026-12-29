@@ -33,6 +33,9 @@ jobs:
       - name: Susun struktur folder /htdocs untuk InfinityFree
         id: prep
         env:
+          HAS_FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          HAS_FTP_USER: ${{ secrets.FTP_USERNAME }}
+          HAS_FTP_PASS: ${{ secrets.FTP_PASSWORD }}
           CFG_APP_URL: ${{ secrets.APP_URL }}
           CFG_APP_KEY: ${{ secrets.APP_KEY }}
           CFG_DB_HOST: ${{ secrets.DB_HOST }}
@@ -40,6 +43,12 @@ jobs:
           CFG_DB_USERNAME: ${{ secrets.DB_USERNAME }}
           CFG_DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: |
+          if [ -n "$HAS_FTP_SERVER" ] && [ -n "$HAS_FTP_USER" ] && [ -n "$HAS_FTP_PASS" ]; then
+            echo "has_ftp=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ftp=false" >> "$GITHUB_OUTPUT"
+          fi
+
           rm -rf deploy_out
           mkdir -p deploy_out/laravel-core
 
@@ -135,13 +144,13 @@ jobs:
           fi
 
       - name: Info jika Secrets FTP belum diisi
-        if: ${{ secrets.FTP_SERVER == '' || secrets.FTP_USERNAME == '' || secrets.FTP_PASSWORD == '' }}
+        if: steps.prep.outputs.has_ftp != 'true'
         run: |
           echo "Build selesai, namun upload FTP dilewati karena GitHub Secrets (FTP_SERVER, FTP_USERNAME, FTP_PASSWORD) belum diisi."
           echo "Silakan isi Secrets di Settings -> Secrets and variables -> Actions, lalu jalankan ulang workflow ini."
 
       - name: Upload ke InfinityFree via FTP
-        if: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' && secrets.FTP_PASSWORD != '' }}
+        if: steps.prep.outputs.has_ftp == 'true'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
