@@ -63,6 +63,10 @@ jobs:
                    deploy_out/laravel-core/storage/framework/sessions \
                    deploy_out/laravel-core/storage/framework/views \
                    deploy_out/laravel-core/storage/logs
+          touch deploy_out/laravel-core/storage/framework/cache/data/.keep \
+                deploy_out/laravel-core/storage/framework/sessions/.keep \
+                deploy_out/laravel-core/storage/framework/views/.keep \
+                deploy_out/laravel-core/storage/logs/.keep
 
           # 3. Sesuaikan $laravelRoot di index.php ke ./laravel-core
           php -r '
@@ -126,7 +130,6 @@ jobs:
               echo "**/node_modules/**"
               echo "laravel-core/storage/app/*.json"
               echo "laravel-core/storage/logs/*.log"
-              echo "laravel-core/storage/framework/sessions/**"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
           else
@@ -138,7 +141,6 @@ jobs:
               echo "laravel-core/.env"
               echo "laravel-core/storage/app/*.json"
               echo "laravel-core/storage/logs/*.log"
-              echo "laravel-core/storage/framework/sessions/**"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
           fi
